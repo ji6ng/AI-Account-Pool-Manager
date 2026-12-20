@@ -7,9 +7,9 @@
 <link rel="icon" href="/assets/logo.png">
 <meta name="color-scheme" content="light dark">
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('aipool-theme')||'light'}catch(e){}</script>
-<link rel="stylesheet" href="/assets/style.css?v=1.2.19">
-<link rel="stylesheet" href="/assets/design.css?v=1.2.19">
-<link rel="stylesheet" href="/assets/refinements.css?v=1.2.19">
+<link rel="stylesheet" href="/assets/style.css?v=20261203-sched.10">
+<link rel="stylesheet" href="/assets/design.css?v=20261203-sched.10">
+<link rel="stylesheet" href="/assets/refinements.css?v=20261203-sched.10">
 </head>
 <body>
 
@@ -27,10 +27,9 @@
 <div class="shell">
   <aside class="sidebar">
     <a class="brand" href="#overview" aria-label="AI 号池管理器首页">
-      <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M8 10h16M8 16h16M8 22h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="10" r="3"/><circle cx="21" cy="16" r="3"/><circle cx="12" cy="22" r="3"/></svg></span>
+      <span class="brand-mark" aria-hidden="true"><img src="/assets/logo.png" alt="" width="38" height="38" decoding="async"></span>
       <span><span class="brand-name">AI 号池管理器</span><span class="brand-sub">API CONTROL PANEL</span></span>
     </a>
-    <div class="workspace-label"><span class="workspace-dot"></span>个人工作空间<span class="badge">LOCAL</span></div>
     <div class="nav-caption">工作台</div>
     <nav class="nav" aria-label="主导航">
       <a href="#overview" class="nav-item active" data-page="overview"><span class="ico" data-icon="dashboard"></span><span>控制台</span></a>
@@ -38,6 +37,10 @@
       <a href="#providers" class="nav-item" data-page="providers"><span class="ico" data-icon="layers"></span><span>提供商</span><span class="nav-count" id="nav-providers">—</span></a>
       <a href="#models" class="nav-item" data-page="models"><span class="ico" data-icon="box"></span><span>模型配置</span></a>
       <a href="#modeltest" class="nav-item" data-page="modeltest"><span class="ico" data-icon="pulse"></span><span>模型测试</span></a>
+      <div class="nav-caption">调度</div>
+      <a href="#activation" class="nav-item" data-page="activation"><span class="ico" data-icon="clock"></span><span>定时激活</span></a>
+      <a href="#priority" class="nav-item" data-page="priority"><span class="ico" data-icon="sort"></span><span>账号优先级</span></a>
+      <a href="#fallback" class="nav-item" data-page="fallback"><span class="ico" data-icon="route"></span><span>备用路由</span></a>
       <div class="nav-caption">管理</div>
       <a href="#keys" class="nav-item" data-page="keys"><span class="ico" data-icon="key"></span><span>客户端密钥</span></a>
       <a href="#clients" class="nav-item" data-page="clients"><span class="ico" data-icon="link"></span><span>本机客户端</span></a>
@@ -46,7 +49,7 @@
     </nav>
     <div class="side-foot">
       <div class="stat-dot" id="side-status"><i></i><span>检查中…</span></div>
-      <div class="muted tiny" id="side-port"></div><div class="sidebar-version"><span>AI Pool</span><span id="side-version">v1.2.6</span></div>
+      <div class="muted tiny" id="side-port"></div>
     </div>
   </aside>
 
@@ -214,10 +217,11 @@
           <div>
             <h2>模型指纹测试</h2>
             <p class="muted tiny">让账号用指定模型凭「第一反应」输出一长串数字，再用 ModelTrace 指纹库
-              判断实际服务的是哪个模型。多选账号和模型后会逐个组合测试。</p>
+              判断实际服务的是哪个模型。多选账号和模型后会逐个组合测试。
+              判定由本地 v6 引擎完成，结果给出每个候选模型的概率和库外概率。</p>
+            <p class="muted tiny mt8" id="mt-bank-line"><span id="mt-bank-info">指纹库加载中…</span></p>
           </div>
           <div class="row gap8">
-            <span class="muted tiny" id="mt-bank-info">指纹库加载中…</span>
             <button class="btn tiny ghost" id="btn-mt-refresh">刷新列表</button>
             <button class="btn tiny ghost" id="btn-mt-bank-update">更新指纹库</button>
           </div>
@@ -258,11 +262,12 @@
           <span class="muted tiny" id="mt-progress"></span>
         </div>
         <p class="muted tiny mt8">
-          每个组合消耗一次请求，一条挑战约 300 个数字。
-          订阅池模型按「账号 × 模型」逐个测；提供商模型用它自己的地址和 Key 直接问，
+          每个组合消耗一次挑战请求，一条挑战约 300 个数字。
+          订阅池模型直接用该账号的凭据向上游提问；提供商模型经号池转发，
           用来核对中转站有没有偷换模型。
-          标了「库外」的模型不在指纹库里，只能给出「最接近谁」，不能据此断言被换模型；
-          模型不在库里时，勾上「测 3 条」也只能提高稳定性、不能变成结论。
+          判定采用 Absolute-Dominance v6：同时给出每个模型的概率和「库外」概率，
+          只有概率过阈值且显著领先时才判「一致」，否则输出「拒绝归因」。
+          判定在本机完成，不需要额外启动其他服务。
         </p>
       </div>
 
@@ -348,6 +353,63 @@
     </section>
 
     <!-- ============================ 设置 -->
+    <section class="page hidden" id="page-activation">
+      <div class="card" id="activation-card">
+        <div class="card-head">
+          <div><h2>定时激活账号额度</h2><p class="muted tiny">按计划向选中的 Plus / Pro 账号发送一次简短问题，可提前激活 5 小时或周额度窗口。</p></div>
+          <button class="btn tiny" id="btn-activation-refresh" type="button">刷新</button>
+        </div>
+        <div class="activation-form">
+          <div class="field"><label for="activation-name">任务名称</label><input id="activation-name" maxlength="60" placeholder="例如：早上激活 Plus 额度"></div>
+          <div class="field"><label for="activation-prompt">发送的问题</label><input id="activation-prompt" maxlength="500" value="请只回复：已激活。"></div>
+          <div class="activation-schedule">
+            <label class="switchline"><input type="checkbox" id="activation-daily" checked><span>每天重复</span></label>
+            <label class="field" id="activation-daily-time-wrap"><span>每天执行时间（本机时间）</span><input type="time" id="activation-daily-time" value="09:00"></label>
+            <label class="field hidden" id="activation-once-time-wrap"><span>执行一次</span><input type="datetime-local" id="activation-once-time"></label>
+          </div>
+          <div class="field"><label>选择账号</label><div id="activation-accounts" class="activation-accounts"><span class="muted tiny">正在读取账号…</span></div></div>
+          <button class="btn primary" id="btn-activation-create" type="button">添加定时任务</button>
+        </div>
+        <p class="muted tiny">每次激活都会向上游发送真实请求并消耗少量额度。任务保存在本机，仅在管理器运行时执行；停机期间错过的每日任务会在当天重新启动后补跑一次。</p>
+        <div id="activation-task-list" class="activation-task-list"></div>
+      </div>
+    </section>
+
+    <section class="page hidden" id="page-priority">
+      <div class="card" id="plus-priority-card">
+        <div class="card-head">
+          <div><h2>Plus 账号优先级</h2><p class="muted tiny">有明确 5 小时窗口的账号优先；它们全部限额后才进入无 5 小时窗口的账号。</p></div>
+          <button class="btn tiny" id="btn-plus-priority-refresh" type="button">刷新状态</button>
+        </div>
+        <label class="switchline"><input type="checkbox" id="f-plus-priority-enabled"><span>启用账号专属路由与额度分层</span></label>
+        <div id="plus-priority-summary" class="notice tiny">正在读取账号额度分组…</div>
+        <div id="plus-priority-list" class="priority-list"></div>
+        <p class="muted tiny">列表只决定同一优先组内的先后顺序。未知额度不会被当成耗尽，网络波动和普通报错不会触发账号切换。首次启用或新增账号后需要重启号池载入账号专属路由。</p>
+        <button class="btn primary" id="btn-plus-priority-save" type="button">保存账号顺序</button>
+      </div>
+    </section>
+
+    <section class="page hidden" id="page-fallback">
+      <div class="card" id="plus-fallback-card">
+        <div class="card-head">
+          <div><h2>Plus 备用路由</h2><p class="muted tiny">Plus 全部限额时使用指定代理商模型，恢复后新请求自动切回。</p></div>
+          <button class="btn tiny" id="btn-fallback-refresh" type="button">立即检查额度</button>
+        </div>
+        <div class="row gap8">
+          <label class="switchline"><input type="checkbox" id="f-plus-fallback-enabled"><span>启用自动切换与恢复</span></label>
+          <label class="fallback-interval" for="f-plus-fallback-interval">检查间隔 <input id="f-plus-fallback-interval" type="number" min="15" max="300" step="1" value="30"> 秒</label>
+        </div>
+        <p class="muted tiny" id="fallback-summary" aria-live="polite">正在读取路由状态…</p>
+        <div id="fallback-paths" class="fallback-paths"></div>
+        <p class="muted tiny">客户端继续选择 Plus 模型。当前 Key 需同时授权 Plus 模型和备用模型；未配置备用的模型保持原路径。额度查询失败不触发备用。</p>
+        <p class="muted tiny">保存此项无需重启号池。已输出的回答不会重放；跨通道时需要完整对话历史，不能沿用原通道的 previous_response_id。</p>
+      </div>
+      <div class="sticky-save">
+        <button class="btn primary" id="btn-save-fallback">保存备用路由</button>
+        <span class="muted tiny" id="fallback-save-hint"></span>
+      </div>
+    </section>
+
     <section class="page hidden" id="page-settings">
       <div class="grid2">
         <div class="card">
@@ -396,59 +458,12 @@
         </div>
       </div>
 
-      <div class="card mt16" id="plus-fallback-card">
-        <div class="card-head">
-          <div><h2>Plus 备用路由</h2><p class="muted tiny">Plus 全部限额时使用指定代理商模型，恢复后新请求自动切回。</p></div>
-          <button class="btn tiny" id="btn-fallback-refresh" type="button">立即检查额度</button>
-        </div>
-        <div class="row gap8">
-          <label class="switchline"><input type="checkbox" id="f-plus-fallback-enabled"><span>启用自动切换与恢复</span></label>
-          <label class="fallback-interval" for="f-plus-fallback-interval">检查间隔 <input id="f-plus-fallback-interval" type="number" min="15" max="300" step="1" value="30"> 秒</label>
-        </div>
-        <p class="muted tiny" id="fallback-summary" aria-live="polite">正在读取路由状态…</p>
-        <div id="fallback-paths" class="fallback-paths"></div>
-        <p class="muted tiny">客户端继续选择 Plus 模型。当前 Key 需同时授权 Plus 模型和备用模型；未配置备用的模型保持原路径。额度查询失败不触发备用。</p>
-        <p class="muted tiny">保存此项无需重启号池。已输出的回答不会重放；跨通道时需要完整对话历史，不能沿用原通道的 previous_response_id。</p>
-      </div>
-
       <div class="card mt16">
         <div class="card-head"><h2>高级</h2></div>
         <div class="row gap8 mt8">
           <button class="btn ghost" id="btn-open-folder">打开数据目录</button>
           <button class="btn danger-ghost" id="btn-quit">退出程序</button>
         </div>
-      </div>
-
-      <div class="card mt16" id="plus-priority-card">
-        <div class="card-head">
-          <div><h2>Plus 账号优先级</h2><p class="muted tiny">有明确 5 小时窗口的账号优先；它们全部限额后才进入无 5 小时窗口的账号。</p></div>
-          <button class="btn tiny" id="btn-plus-priority-refresh" type="button">刷新状态</button>
-        </div>
-        <label class="switchline"><input type="checkbox" id="f-plus-priority-enabled"><span>启用账号专属路由与额度分层</span></label>
-        <div id="plus-priority-summary" class="notice tiny">正在读取账号额度分组…</div>
-        <div id="plus-priority-list" class="priority-list"></div>
-        <p class="muted tiny">列表只决定同一优先组内的先后顺序。未知额度不会被当成耗尽，网络波动和普通报错不会触发账号切换。首次启用或新增账号后需要重启号池载入账号专属路由。</p>
-        <button class="btn primary" id="btn-plus-priority-save" type="button">保存账号顺序</button>
-      </div>
-
-      <div class="card mt16" id="activation-card">
-        <div class="card-head">
-          <div><h2>定时激活账号额度</h2><p class="muted tiny">按计划向选中的 Plus / Pro 账号发送一次简短问题，可提前激活 5 小时或周额度窗口。</p></div>
-          <button class="btn tiny" id="btn-activation-refresh" type="button">刷新</button>
-        </div>
-        <div class="activation-form">
-          <div class="field"><label for="activation-name">任务名称</label><input id="activation-name" maxlength="60" placeholder="例如：早上激活 Plus 额度"></div>
-          <div class="field"><label for="activation-prompt">发送的问题</label><input id="activation-prompt" maxlength="500" value="请只回复：已激活。"></div>
-          <div class="activation-schedule">
-            <label class="switchline"><input type="checkbox" id="activation-daily" checked><span>每天重复</span></label>
-            <label class="field" id="activation-daily-time-wrap"><span>每天执行时间（本机时间）</span><input type="time" id="activation-daily-time" value="09:00"></label>
-            <label class="field hidden" id="activation-once-time-wrap"><span>执行一次</span><input type="datetime-local" id="activation-once-time"></label>
-          </div>
-          <div class="field"><label>选择账号</label><div id="activation-accounts" class="activation-accounts"><span class="muted tiny">正在读取账号…</span></div></div>
-          <button class="btn primary" id="btn-activation-create" type="button">添加定时任务</button>
-        </div>
-        <p class="muted tiny">每次激活都会向上游发送真实请求并消耗少量额度。任务保存在本机，仅在管理器运行时执行；停机期间错过的每日任务会在当天重新启动后补跑一次。</p>
-        <div id="activation-task-list" class="activation-task-list"></div>
       </div>
 
       <div class="sticky-save">
@@ -478,7 +493,11 @@
       <label for="p-base">接口地址（Base URL）</label>
             <input id="p-base" placeholder="https://api.example.com/v1">
     </div>
-    <div class="field"><label for="p-kind">接口协议</label><select id="p-kind"><option value="">自动识别</option><option value="codex">OpenAI Responses</option><option value="claude">Anthropic Messages</option></select><p class="muted tiny">按提供商支持的协议选择；自动模式会根据模型名称判断。</p></div>
+    <div class="field"><label for="p-kind">接口协议</label><select id="p-kind"><option value="">自动识别</option><option value="codex">OpenAI Responses</option><option value="claude">Anthropic Messages</option><option value="openai">OpenAI Chat 兼容</option></select><p class="muted tiny">按提供商支持的协议选择；自动模式会根据模型名称判断。只开放 /chat/completions 的中转请选「OpenAI Chat 兼容」。</p></div>
+    <div class="field hidden" id="p-cloaking-option">
+      <label class="switchline"><input type="checkbox" id="p-disable-codex-cloaking" aria-describedby="p-cloaking-help"><span>关闭 Codex 身份包装</span></label>
+      <p class="muted tiny" id="p-cloaking-help">仅对这个提供商的 API Key 生效。继续使用 Responses 接口，CLIProxy 不再强制添加 Codex 客户端身份头。</p>
+    </div>
     <div class="field">
       <label>API Key</label>
       <div class="copyline">
@@ -593,6 +612,6 @@
 </div></div>
 
 <div id="dlg-confirm" class="mask hidden"><div class="dialog small"><div class="confirm-mark" data-icon="alert"></div><h3 id="confirm-title">确认操作</h3><p id="confirm-message" class="muted"></p><div class="dialog-actions"><button class="btn" id="btn-confirm-cancel">取消</button><button class="btn primary" id="btn-confirm-ok">确认</button></div></div></div>
-<script src="/assets/app.js?v=1.2.19"></script>
+<script src="/assets/app.js?v=20261203-sched.10"></script>
 </body>
 </html>

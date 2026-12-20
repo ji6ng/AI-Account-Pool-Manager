@@ -7,10 +7,47 @@ from __future__ import annotations
 
 import hashlib
 import math
+import threading
 import time
 from typing import Any, Dict
 
 PREFIX = "aipool-private-"
+
+# 冷却残留：号池因为一次 429 把账号锁进冷却，而额度接口显示这个号还有量。
+# 典型场景是额度窗口先滚动恢复、上游那轮 429 的冷却还没到期，两边不同步；
+# 这种号再被选中只会继续回 429。这里在本地把它压一段时间，让优先级先选下一个
+# 账号，超过 TTL 自动失效，不写 disabled、不改 token、也不重启号池。
+_STALE: Dict[str, float] = {}
+_STALE_LOCK = threading.Lock()
+STALE_TTL = 600.0
+
+
+def mark_stale(file: str, ttl: float = STALE_TTL) -> None:
+    if not file:
+        return
+    with _STALE_LOCK:
+        _STALE[file] = time.time() + max(1.0, float(ttl))
+
+
+def clear_stale(file: str) -> None:
+    if not file:
+        return
+    with _STALE_LOCK:
+        _STALE.pop(file, None)
+
+
+def is_stale(file: str, now: float | None = None) -> bool:
+    if not file:
+        return False
+    now = time.time() if now is None else now
+    with _STALE_LOCK:
+        until = _STALE.get(file)
+        if until is None:
+            return False
+        if until <= now:
+            _STALE.pop(file, None)
+            return False
+        return True
 
 
 def private_alias(file: str, model: str) -> str:
@@ -85,9 +122,13 @@ def status(rows: list, usages: dict, cfg: dict, previous: dict | None = None) ->
                       "disabled": bool(a.get("disabled")), "group": group,
                       "override": override, "quota": quota_state(u),
                       "checked_at": u.get("fetched_at") or 0,
+                      "stale": is_stale(file),
                       "aliases": list(a.get("aliases") or [])})
     items.sort(key=lambda a: (group_rank[a["group"]], rank.get(a["file"], len(rank)), a["file"]))
-    active = next((a for a in items if not a["disabled"] and a["quota"] != "exhausted"), None)
+    usable = [a for a in items if not a["disabled"] and a["quota"] != "exhausted"]
+    # 冷却残留的号不选；若全都压着冷却，退回原来「只按额度选」的做法，
+    # 避免把自己逼到没有账号可用、误走付费备用通道。
+    active = next((a for a in usable if not a["stale"]), None) or (usable[0] if usable else None)
     eligible = [a for a in items if not a["disabled"]]
     return {"enabled": enabled(cfg), "accounts": items,
             "selected": active["file"] if active else "",

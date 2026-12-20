@@ -466,10 +466,14 @@ def create_app() -> FastAPI:
     async def api_mt_run(request: Request):
         require_admin(request)
         body = await request.json()
+        rounds = int(body.get("rounds") or 1)
+        # 新界面直接给目标列表（账号×模型 + 提供商模型混在一次测试里）；
+        # 旧参数保留，脚本和老页面照样能用。
+        if isinstance(body.get("targets"), list):
+            return modeltrace.start_targets(body["targets"], rounds)
         files = [str(x) for x in (body.get("accounts") or [])]
         models = [str(x) for x in (body.get("models") or [])]
         relays = body.get("relays") or []
-        rounds = int(body.get("rounds") or 1)
         return modeltrace.start(files, models, rounds,
                                 relays if isinstance(relays, list) else [])
 
@@ -1291,6 +1295,66 @@ async def _public_model_chunks(chunks, internal: str, public: str):
         yield pending.replace(needle, replacement)
 
 
+# 模型名后缀 `@挡位`：客户端（如 Antigravity 的 openai 协议）没法在请求体里
+# 带 reasoning_effort，就把挡位写进模型名，例如 plus-gpt-6.2-sol@high。
+# 只有这几个值才当挡位拆掉，其它 `@xxx` 原样保留（避免误伤带 @ 的模型名）。
+EFFORT_SUFFIXES = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+# 只有生成类入口认这个后缀；/v1/messages 走 Claude 的 thinking 字段，不掺和。
+EFFORT_PATHS = ("v1/responses", "v1/chat/completions", "v1/completions")
+
+
+def _split_effort_suffix(model: str) -> Tuple[str, str]:
+    """`plus-gpt-6.2-sol@high` → (`plus-gpt-6.2-sol`, `high`)。
+
+    后缀不在白名单里就原样返回，挡位为空字符串。
+    """
+    if not model or "@" not in model:
+        return model, ""
+    base, _, tail = model.rpartition("@")
+    suffix = tail.strip().lower()
+    if base and suffix in EFFORT_SUFFIXES:
+        return base, suffix
+    return model, ""
+
+
+def _effort_path(path: str) -> bool:
+    return any(path.rstrip("/") == p or path.startswith(p + "?") for p in EFFORT_PATHS)
+
+
+def _inject_effort(obj: Dict[str, Any], path: str, value: str) -> None:
+    """把挡位写进上游看得懂的字段。
+
+    实测号池内核的行为不一样：`/v1/responses` 只认 `reasoning.effort`，
+    `/v1/chat/completions`（内核内部要转成 responses）只认顶层
+    `reasoning_effort` —— 往 chat 体里塞 `reasoning.effort` 会被忽略。
+    """
+    if path.startswith("v1/responses"):
+        rsn = obj.get("reasoning")
+        rsn = dict(rsn) if isinstance(rsn, dict) else {}
+        rsn["effort"] = value
+        obj["reasoning"] = rsn
+    else:
+        obj["reasoning_effort"] = value
+
+
+def _pool_cooldown_active(file: str) -> bool:
+    """号池管理接口里这个账号是否还挂着冷却。
+
+    额度接口与号池的冷却不是同一份事实：额度窗口可以先滚动恢复，而号池因为
+    那一次 429 还锁着冷却，此时请求必然回 429。读到冷却就说明两边不同步。
+    管理接口不可用时一律当作「没有冷却」，不阻断正常流程。
+    """
+    if not file:
+        return False
+    try:
+        for f in poolapi.auth_files(force=True).get("files") or []:
+            if str(f.get("id") or "") == file:
+                return bool(f.get("cooldowns"))
+    except Exception:
+        return False
+    return False
+
+
 async def _forward(path: str, request: Request):
     started = time.time()
     full = "/" + path
@@ -1299,10 +1363,12 @@ async def _forward(path: str, request: Request):
 
     model = ""
     effort = ""
+    obj: Optional[Dict[str, Any]] = None
     if raw and "json" in (request.headers.get("content-type") or "").lower():
         try:
-            obj = json.loads(raw)
-            if isinstance(obj, dict):
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                obj = parsed
                 model = str(obj.get("model") or "")
                 # 推理档位到底是客户端发来的值，还是上游默认？记下来才说得清。
                 # 传了 `reasoning.effort` 就照抄；有的客户端走 `reasoning_effort` 顶层字段。
@@ -1322,6 +1388,21 @@ async def _forward(path: str, request: Request):
         except Exception:
             pass
 
+    # `模型@挡位` 必须赶在鉴权与模型映射之前拆掉：key 白名单里存的是基础名，
+    # 带着 @high 去比对只会得到 403 model_not_allowed，Plus 池也映射不到上游模型。
+    asked_raw = model
+    suffix_effort = ""
+    if obj is not None and model and _effort_path(path):
+        base_model, suffix_effort = _split_effort_suffix(model)
+        if suffix_effort:
+            model = base_model
+            obj["model"] = base_model
+            # 请求体里已经显式写了挡位就保留客户端自己的值，后缀只做兜底。
+            if not effort:
+                _inject_effort(obj, path, suffix_effort)
+                effort = suffix_effort
+            raw = json.dumps(obj, ensure_ascii=False).encode()
+
     if not model:
         # Gemini 客户端把模型名放在 URL 里（/v1beta/models/<model>:generateContent），
         # body 中没有 model 字段。不补这一步，按 key 限定模型就形同虚设，
@@ -1332,7 +1413,7 @@ async def _forward(path: str, request: Request):
 
     # Claude 客户端发来的是菜单里的路由名（sonnet/plus-6.1-sol）或老的 claude-*，
     # 转发前换成号池里的真实模型。日志仍记客户端原本要的那个名字。
-    asked = model
+    asked = asked_raw or model
     if path.startswith("v1/messages") and model:
         target = _anthropic_target(model, cfg)
         if target and target != model:
@@ -1350,7 +1431,10 @@ async def _forward(path: str, request: Request):
     def note_of(base: str = "") -> str:
         """日志的「说明」列：原来只有失败原因，现在附带请求的推理档位。"""
         tag = f"effort={effort}" if effort else ""
-        route = f"{asked} → {model}" if model and asked != model else ""
+        # 只拆了 `@挡位` 不算改名，别把日志写成「x@high → x」这种噪音；
+        # 真换了模型（messages 路由名、Gemini 别名）才记。
+        asked_base = _split_effort_suffix(asked)[0] if asked else ""
+        route = f"{asked} → {model}" if model and asked_base != model else ""
         return " · ".join(x for x in (base, route, route_note, tag) if x)
 
     secret = _bearer(request)
@@ -1406,9 +1490,10 @@ async def _forward(path: str, request: Request):
     route_headers = {}
     wire_model = model
     selected_account = ""
+    selected_file = ""
 
     async def apply_plus_route(force: bool = False):
-        nonlocal model, raw, wire_model, selected_account, route_note, route_headers
+        nonlocal model, raw, wire_model, selected_account, selected_file, route_note, route_headers
         if request.method != "POST":
             return None
         decision = await request.app.state.plus_fallback.decide(cfg, row, model, path, force)
@@ -1416,6 +1501,7 @@ async def _forward(path: str, request: Request):
             return None
         route_note = decision["reason"]
         selected_account = decision.get("account") or ""
+        selected_file = decision.get("file") or ""
         route_headers = {"x-aipool-route": decision["mode"],
                          "x-aipool-requested-model": quote(asked, safe="/"),
                          "x-aipool-actual-model": quote(decision["actual"], safe="/")}
@@ -1463,6 +1549,12 @@ async def _forward(path: str, request: Request):
         if (up.status_code == 429
                 and model in {m["id"] for m in plus_fallback.sources(cfg)}):
             before_route = (model, wire_model, selected_account)
+            # 额度说这个号还有量、号池却还锁着那次 429 的冷却时，留在原号上只会
+            # 继续回 429；先在本地把它压下去，再强制重算，让请求换到下一个号。
+            if (selected_file and not plus_priority.is_stale(selected_file)
+                    and await asyncio.to_thread(_pool_cooldown_active, selected_file)):
+                plus_priority.mark_stale(selected_file)
+                route_note = (route_note + "；" if route_note else "") + "该账号号池冷却残留，本轮已跳过"
             blocked = await apply_plus_route(force=True)
             if blocked is not None:
                 await up.aclose()
@@ -1476,6 +1568,9 @@ async def _forward(path: str, request: Request):
                 # 429 也可能是瞬时频率限制；保留原错误，后台尽快再次检查。
                 request.app.state.plus_fallback.at = 0.0
                 request.app.state.plus_fallback.wake.set()
+        if up.status_code != 429 and selected_file:
+            # 这个号实际服务成功，说明冷却早已结束，之前的本地标记可以撤了。
+            plus_priority.clear_stale(selected_file)
         if up.status_code == 429 and selected_account:
             request.app.state.plus_fallback.at = 0.0
             request.app.state.plus_fallback.wake.set()

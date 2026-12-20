@@ -25,13 +25,13 @@ def config_path() -> pathlib.Path:
 
 
 def _provider_kind(p: Dict[str, Any]) -> str:
-    """这个通道该注册成 codex（Responses）还是 claude（Messages）。
+    """这个通道该注册成 codex（Responses）、claude（Messages）还是 openai（Chat Completions）。
 
     显式写了 kind 就听设置；没写就看模型名 —— 全是 claude-* 的中转必然是
     Anthropic 协议的（Kakou_claude、SudoCode 这种），混着别的就还是走 codex。
     """
     kind = str(p.get("kind") or "").strip().lower()
-    if kind in ("claude", "codex"):
+    if kind in ("claude", "codex", "openai"):
         return kind
     names = [str(m.get("name") or m.get("alias") or "").lower()
              for m in (p.get("models") or []) if m.get("alias")]
@@ -91,10 +91,13 @@ def render(cfg: Dict[str, Any] | None = None) -> str:
         # api-keys.claude 才走 /v1/messages（Anthropic 原生）。把 Claude 系中转
         # 塞进 codex 组，号池会把 Messages 请求翻成 Responses 协议再发上游，
         # 中转那边根本没有 /responses 上的 claude 模型 —— 表现就是 5 次重试后 503。
-        groups: Dict[str, List[Dict[str, Any]]] = {"codex": [], "claude": []}
+        # 只实现 /chat/completions 的中转上面两组都走不通，单独走
+        # openai-compatibility：号池收到 Responses 请求会自己翻成 Chat Completions。
+        groups: Dict[str, List[Dict[str, Any]]] = {"codex": [], "claude": [], "openai": []}
         for p in provs:
             groups[_provider_kind(p)].append(p)
-        a("api-keys:")
+        if groups["codex"] or groups["claude"]:
+            a("api-keys:")
         for kind in ("codex", "claude"):
             items = groups[kind]
             if not items:
@@ -120,6 +123,32 @@ def render(cfg: Dict[str, Any] | None = None) -> str:
                 if kind == "codex":
                     a(f"              websockets: {_b(p.get('websockets'))}")
                 a(f"          name: {_q(kind + '-' + str(i))}")
+
+        if groups["openai"]:
+            a("openai-compatibility:")
+            used_names: set = set()
+            for p in groups["openai"]:
+                raw_name = re.sub(r"[^a-z0-9-]+", "-",
+                                  str(p.get("id") or p.get("prefix") or "relay").lower()).strip("-") or "relay"
+                name = raw_name
+                n = 2
+                while name in used_names:
+                    name = f"{raw_name}-{n}"
+                    n += 1
+                used_names.add(name)
+                prefix = str(p.get("prefix") or "").strip("/")
+                a(f"    - name: {_q(name)}")
+                a(f"      base-url: {_q(providers.api_base(p))}")
+                a("      api-key-entries:")
+                a(f"        - api-key: {_q(p['api_key'])}")
+                models = [m for m in (p.get("models") or []) if m.get("alias")]
+                if models:
+                    a("      models:")
+                    for m in models:
+                        # 对外名字沿用「前缀/别名」，和 key 白名单、模型目录是同一套名字。
+                        exposed = f"{prefix}/{m['alias']}" if prefix else m["alias"]
+                        a(f"        - name: {_q(m.get('name') or m['alias'])}")
+                        a(f"          alias: {_q(exposed)}")
 
     a("observability:")
     a("    logs:")

@@ -82,6 +82,9 @@ def bank_info() -> Dict[str, Any]:
         "ok": True,
         "built_at": b.get("built_at") or "",
         "method": (b.get("method") or {}).get("name") or "",
+        "schema": b.get("schema") or "",
+        "engine": "v6" if is_v6(b) else "v5",
+        "has_open_set": is_v6(b),
         "model_count": len(models),
         # builtin = 包里自带的；local = 你点过「更新指纹库」，升级不会覆盖
         "source": "local" if p == bank_path() else "builtin",
@@ -184,7 +187,16 @@ _SEPARATORS = [
 
 
 def challenges(count: int = 1) -> List[Dict[str, Any]]:
-    """生成 count 条挑战，长度互不相同（292~332）。"""
+    """生成 count 条挑战，长度互不相同（292~332）。
+
+    v6 库用自己的出题器：题目措辞与 v6 的建模方式配套，混用会让分数偏低。
+    """
+    try:
+        if is_v6():
+            from .mt_v6 import fingerprint as mtfp
+            return mtfp.generate_challenges(count)
+    except Exception:
+        pass
     lengths = random.sample(range(292, 333), min(count, 41))
     out: List[Dict[str, Any]] = []
     for i, length in enumerate(lengths):
@@ -374,9 +386,75 @@ def _score_numbers(nums: List[int], b: Dict[str, Any]) -> List[float]:
     return [(1 - weight) * m + weight * o for m, o in zip(marginal, ordered)]
 
 
+def is_v6(b: Optional[Dict[str, Any]] = None) -> bool:
+    """指纹库是否是 Absolute-Dominance v6（带 v6_portable 段）。
+
+    旧库（v5）只有稳健数字指纹，没有开集判定；v6 多了一个「未知来源 U」，
+    能明确说「这不像库里任何模型」，而不是硬凑一个最像的。
+    """
+    b = b if b is not None else bank()
+    return isinstance(b, dict) and isinstance(b.get("v6_portable"), dict)
+
+
+def _analyze_v6(outputs: List[Dict[str, Any]], b: Dict[str, Any]) -> Dict[str, Any]:
+    from .mt_v6 import fingerprint as mtfp
+
+    result = mtfp.analyze_global_outputs(outputs, b)
+    rows: List[Dict[str, Any]] = []
+    for item in result.get("results") or []:
+        fam = item.get("family") or "models"
+        rows.append({
+            "model": item.get("model"),
+            "display_name": item.get("display_name") or item.get("model"),
+            "probability": float(item.get("probability") or 0.0),
+            "similarity": 0.0,
+            "family": fam,
+            "family_name": item.get("family_name") or fam,
+        })
+    rows.sort(key=lambda x: -x["probability"])
+    diag: List[Dict[str, Any]] = []
+    for i, item in enumerate(outputs):
+        nums = mtfp.parse_numbers(item.get("text") or "")
+        expected = int(item.get("expected_count") or 0)
+        minimum = max(80, math.ceil(expected * 0.55)) if expected else 80
+        diag.append({"index": i, "numbers": len(nums), "minimum": minimum,
+                     "accepted": len(nums) >= minimum})
+    fams = [{"family": f.get("family") or "models",
+             "display_name": f.get("display_name") or f.get("family") or "models",
+             "probability": float(f.get("probability") or 0.0)}
+            for f in (result.get("family_probabilities") or [])]
+    top_family = max(fams, key=lambda x: x["probability"]) if fams else None
+    return {
+        "prediction": result.get("prediction"),
+        "prediction_name": result.get("prediction_name") or result.get("prediction"),
+        "probability": float(result.get("probability") or 0.0),
+        "used": int(result.get("used_outputs") or len(outputs)),
+        "rows": rows,
+        "diagnostics": diag,
+        "calibration": (b.get("calibration") or {}).get(str(max(1, min(len(outputs), 3))), {}),
+        "family": top_family["family"] if top_family else "",
+        "family_name": top_family["display_name"] if top_family else "",
+        "family_probability": top_family["probability"] if top_family else 0.0,
+        "method": "Absolute-Dominance v6（开集判定）",
+        "v6": {
+            "unknown_probability": float(result.get("unknown_probability") or 0.0),
+            "decision": result.get("decision") or "",
+            "accepted": result.get("accepted_model_name") or "",
+            "accepted_id": result.get("accepted_model") or "",
+            "reject_reason": result.get("reject_reason_zh") or "",
+            "runner_up": result.get("runner_up_candidate") or "",
+            "runner_up_probability": float(result.get("runner_up_probability") or 0.0),
+            "results": rows,
+            "family_probabilities": fams,
+        },
+    }
+
+
 def analyze(outputs: List[Dict[str, Any]], b: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """对若干条模型输出做归因，返回概率排序与逐条诊断。"""
     b = b or bank()
+    if is_v6(b):
+        return _analyze_v6(outputs, b)
     models = b.get("models") or []
     model_ids = [m.get("id") for m in models]
 
@@ -542,12 +620,18 @@ def _worker(jid: str, plan: List[Dict[str, Any]], chs: List[Dict[str, Any]],
         for i, item in enumerate(plan):
             if job["status"] == "cancelled":
                 return
+            via = item.get("via") or "codex"
+            # label/kind 是结果表「来源」列直接读的两个字段：账号目标显示邮箱，
+            # 提供商目标显示提供商名字，否则前端只能落到兜底的「—」。
+            label = item.get("provider_label") or item["email"] or item["file"]
             base = {
                 "file": item["file"],
                 "email": item["email"],
+                "label": label,
+                "kind": "relay" if via == "relay" else "account",
                 "model": item["alias"],
                 "upstream": item["upstream"],
-                "via": item.get("via") or "codex",
+                "via": via,
                 "provider": item.get("provider") or "",
                 "provider_label": item.get("provider_label") or "",
             }
@@ -605,14 +689,14 @@ def _worker(jid: str, plan: List[Dict[str, Any]], chs: List[Dict[str, Any]],
             kind, text = judge(item["upstream"], out["prediction"],
                                out["probability"], known,
                                out["rows"][1]["probability"] if len(out["rows"]) > 1 else 0.0)
-            job["rows"].append({
+            row = {
                 **base,
                 "ok": True,
                 "elapsed": elapsed,
                 "in_bank": _norm_name(item["upstream"]) in known,
                 "samples": len(outputs),
                 "chars": sum(len(o["text"]) for o in outputs),
-                "numbers": sum(d["numbers"] for d in out["diagnostics"]),
+                "numbers": sum((d.get("numbers") or 0) for d in out["diagnostics"]),
                 "prediction": out["prediction_name"],
                 "probability": round(out["probability"], 4),
                 "family": out["family_name"],
@@ -621,7 +705,27 @@ def _worker(jid: str, plan: List[Dict[str, Any]], chs: List[Dict[str, Any]],
                         for r in out["rows"][:5]],
                 "verdict": kind,
                 "verdict_text": text,
-            })
+            }
+            v6 = out.get("v6")
+            if v6:
+                # v6 的关键增量：每个模型的概率、库外概率和明确的开集判定结论。
+                row.update({
+                    "unknown_probability": round(v6["unknown_probability"], 6),
+                    "decision": v6["decision"],
+                    "accepted": v6["accepted"],
+                    "accepted_id": v6["accepted_id"],
+                    "reject_reason": v6["reject_reason"],
+                    "runner_up": v6["runner_up"],
+                    "runner_up_probability": round(v6["runner_up_probability"], 6),
+                    "results": [{"model": x["model"], "display_name": x["display_name"],
+                                 "probability": round(x["probability"], 6),
+                                 "family": x["family"], "family_name": x["family_name"]}
+                                for x in v6["results"]],
+                    "family_probabilities": [{"display_name": f["display_name"],
+                                              "probability": round(f["probability"], 6)}
+                                             for f in v6["family_probabilities"]],
+                })
+            job["rows"].append(row)
             job["done"] = i + 1
         job["status"] = "done"
     except Exception as e:
@@ -705,6 +809,35 @@ def start(files: List[str], models: List[str], rounds: int = 1,
     threading.Thread(target=_worker, args=(jid, plan, chs, n), daemon=True).start()
     return {"ok": True, "job": jid, "total": len(plan), "rounds": n,
             "expected_count": chs[0]["expected_count"]}
+
+
+def start_targets(targets: List[Dict[str, Any]], rounds: int = 1) -> Dict[str, Any]:
+    """按界面传来的目标列表直接跑，账号目标和提供商目标可以混在一起。
+
+    每项形如：
+      {"kind": "account", "account": <凭据文件>, "model": <客户端别名>, "upstream": <真实名>}
+      {"kind": "relay", "provider": <提供商 id>, "model": <显示名>, "upstream": <真实名>}
+    """
+    files: List[str] = []
+    models: List[str] = []
+    relays: List[Dict[str, str]] = []
+    for t in targets or []:
+        if not isinstance(t, dict):
+            continue
+        if t.get("kind") == "relay":
+            pid = str(t.get("provider") or "").strip()
+            name = str(t.get("upstream") or t.get("model") or "").strip()
+            if pid and name:
+                relays.append({"provider": pid, "model": name})
+        else:
+            f = str(t.get("account") or "").strip()
+            m = str(t.get("model") or "").strip()
+            if f and m:
+                files.append(f)
+                models.append(m)
+    if not files and not relays:
+        return {"ok": False, "error": "没有可测的目标"}
+    return start(list(dict.fromkeys(files)), list(dict.fromkeys(models)), rounds, relays)
 
 
 def get(jid: str) -> Dict[str, Any]:

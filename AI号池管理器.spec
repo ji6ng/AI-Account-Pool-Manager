@@ -28,6 +28,11 @@ HIDDEN = [
     "uvicorn.lifespan.on",
     "h11",
     "anyio._backends._asyncio",
+    # v6 指纹引擎：numpy 必需，子模块在函数里延迟导入，需显式列出
+    "numpy",
+    "core.mt_v6",
+    "core.mt_v6.fingerprint",
+    "core.mt_v6.v6_portable",
 ]
 
 a = Analysis(
@@ -42,7 +47,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["tkinter", "matplotlib", "numpy", "pandas", "PySide6", "PyQt5"],
+    excludes=["tkinter", "matplotlib", "pandas", "PySide6", "PyQt5"],
     noarchive=False,
 )
 

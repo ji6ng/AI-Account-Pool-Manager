@@ -1,6 +1,7 @@
 fastapi>=0.100
 uvicorn
 httpx
+numpy
 pystray
 pillow
 pyinstaller

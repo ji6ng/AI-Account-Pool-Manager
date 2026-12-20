@@ -113,8 +113,8 @@ def _validate(p: Dict[str, Any]) -> str:
         return "接口地址无效"
     if not p["api_key"]:
         return "API Key 不能为空"
-    if p.get("kind") not in ("", "claude", "codex"):
-        return "接口协议只能是自动、OpenAI Responses 或 Anthropic Messages"
+    if p.get("kind") not in ("", "claude", "codex", "openai"):
+        return "接口协议只能是自动、OpenAI Responses、OpenAI Chat 兼容或 Anthropic Messages"
     if not p["models"]:
         return "请至少添加一个模型"
     aliases = [m["alias"] for m in p["models"]]

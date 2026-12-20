@@ -57,14 +57,20 @@ class Pool:
         if not info["running"]:
             return info
         try:
+            # trust_env=False 必须留着：默认会读 Windows 系统代理，把「本机健康检查」
+            # 送到 Clash/VPN 上，回环地址被判 502，界面就会误报「号池未就绪」。
             r = httpx.get(
                 f"http://127.0.0.1:{port}/v1/models",
                 headers={"Authorization": f"Bearer {cfg['internal_key']}"},
                 timeout=6.0,
+                trust_env=False,
             )
             info["reachable"] = r.status_code == 200
             if r.status_code == 401:
                 info["error"] = "端口被其它实例占用（用我们的 key 访问返回 401）"
+            elif r.status_code != 200:
+                # 不写日志的话，非 200 会让界面永远只显示「未就绪」而看不出原因。
+                info["error"] = f"健康检查失败：HTTP {r.status_code}"
             if r.status_code == 200:
                 data = r.json()
                 info["models"] = len(data.get("data") or [])

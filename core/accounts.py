@@ -497,6 +497,7 @@ def _pool_model_ids() -> List[str]:
             f"http://127.0.0.1:{int(cfg['pool_port'])}/v1/models",
             headers={"Authorization": f"Bearer {cfg['internal_key']}"},
             timeout=6.0,
+            trust_env=False,
         )
         if r.status_code != 200:
             return []

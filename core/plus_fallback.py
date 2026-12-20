@@ -179,7 +179,10 @@ class Monitor:
                 (cfg.get("plus_account_order") or []).index(a["file"])
                 if a["file"] in (cfg.get("plus_account_order") or []) else 10**9,
                 a["file"]))
-            selected = next((a for a in ordered if a["quota"] != "exhausted"), None)
+            available = [a for a in ordered if a["quota"] != "exhausted"]
+            # 号池还压着冷却的号先跳过，换下一个；全都压着才退回原选择，
+            # 保证不会因为本地标记而让请求无号可用。
+            selected = next((a for a in available if not a.get("stale")), None) or (available[0] if available else None)
             if selected:
                 if selected["private"] not in selected["aliases"]:
                     out.update(mode="blocked", reason="账号专属路由尚未同步，请使用新版程序重新启动号池；未退回自动轮换")

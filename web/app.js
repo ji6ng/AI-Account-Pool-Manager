@@ -2,11 +2,13 @@
 (() => {
 if (!document.getElementById('dlg-key-connect') || !document.getElementById('plus-fallback-card')) {
   const target = new URL(location.href);
-  target.searchParams.set('ui', '1.2.18'); target.searchParams.set('refresh', String(Date.now()));
+  target.searchParams.set('ui', '1.2.19'); target.searchParams.set('refresh', String(Date.now()));
   location.replace(target.toString());
   return;
 }
 /* AI 号池管理器 · 前端逻辑（无框架、无构建步骤） */
+const UI_BUILD = 'sched.10';  /* 前端构建标记：改前端时同步递增，仅在 <html data-ui-build> 上可见 */
+document.documentElement.dataset.uiBuild = UI_BUILD;
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 
@@ -16,8 +18,8 @@ const S = {
   loginSid: null, loginTimer: null, editingKey: null,
   usage: {}, usageLoading: false, runtime: {}, runtimeErr: '',
   providers: [], editingProvider: null,
-  mt: { job: null, timer: null, rows: [], targets: null },
-  accountFilter: 'all', modelsDirty: false, settingsDirty: false, sideTimer: null,
+  mt: { job: null, timer: null, rows: [], targets: null, service: null },
+  accountFilter: 'all', modelsDirty: false, settingsDirty: false, fallbackDirty: false, sideTimer: null,
 };
 
 const ICONS = {
@@ -40,6 +42,9 @@ const ICONS = {
   close: '<path d="m6 6 12 12M6 18 18 6"/>',
   chevron: '<path d="m6 9 6 6 6-6"/>',
   alert: '<path d="m10.3 3.8-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3.2l-8-14a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4m0 4h.01"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 1.9"/>',
+  sort: '<path d="M7 4v16m0 0-3-3m3 3 3-3M17 20V4m0 0-3 3m3-3 3 3"/>',
+  route: '<circle cx="6" cy="6" r="2.4"/><circle cx="18" cy="18" r="2.4"/><path d="M8.4 6H13a5 5 0 0 1 5 5v4.6M15.6 18H11a5 5 0 0 1-5-5V8.4"/>',
 };
 function paintIcons(root = document) {
   [...(root.matches?.('[data-icon]') ? [root] : []), ...$$('[data-icon]', root)].forEach(el => {
@@ -140,6 +145,9 @@ const TITLES = {
   providers: ['提供商', '连接中转站与自建网关，统一管理第三方模型。'],
   models: ['模型配置', '为每个账号池设置模型别名与显示名称。'],
   modeltest: ['模型测试', '按账号验证模型是否名副其实'],
+  activation: ['定时激活', '按计划向指定账号发送简短请求，提前激活额度窗口。'],
+  priority: ['账号优先级', '安排 Plus 账号的使用顺序，5 小时窗口的号先用。'],
+  fallback: ['备用路由', 'Plus 全部限额时改走代理商模型，恢复后自动切回。'],
   keys: ['客户端密钥', '为不同客户端分配密钥与模型权限。'],
   clients: ['本机客户端', '把 Claude Code、Codex、Gemini CLI 直接接到本机网关，坏了能一键修复。'],
   logs: ['请求日志', '追踪请求结果、响应耗时与服务运行记录。'],
@@ -148,17 +156,17 @@ const TITLES = {
 
 // 老链接 #providers 已经并进账号页了
 const PAGE_ALIAS = {};
-const EYEBROWS = { overview: 'OVERVIEW', accounts: 'ACCOUNTS', providers: 'PROVIDERS', models: 'MODELS', modeltest: 'MODEL VERIFICATION', keys: 'API KEYS', clients: 'LOCAL CLIENTS', logs: 'REQUEST LOGS', settings: 'PREFERENCES' };
+const EYEBROWS = { overview: 'OVERVIEW', accounts: 'ACCOUNTS', providers: 'PROVIDERS', models: 'MODELS', modeltest: 'MODEL VERIFICATION', activation: 'SCHEDULE', priority: 'ACCOUNT ORDER', fallback: 'FALLBACK ROUTING', keys: 'API KEYS', clients: 'LOCAL CLIENTS', logs: 'REQUEST LOGS', settings: 'PREFERENCES' };
 
 async function switchPage(name, { fromHistory = false, replace = false } = {}) {
   name = PAGE_ALIAS[name] || name;
   if (!TITLES[name]) name = 'overview';
-  if ((S.page === 'models' && S.modelsDirty) || (S.page === 'settings' && S.settingsDirty)) {
+  if ((S.page === 'models' && S.modelsDirty) || (S.page === 'settings' && S.settingsDirty) || (S.page === 'fallback' && S.fallbackDirty)) {
     if (!await confirmAction('当前修改尚未保存，离开或刷新会丢失这些修改。', '放弃未保存的修改？', '放弃修改')) {
       if (fromHistory) history.pushState(null, '', '#' + S.page);
       return;
     }
-    S.modelsDirty = false; S.settingsDirty = false;
+    S.modelsDirty = false; S.settingsDirty = false; S.fallbackDirty = false;
   }
   S.page = name;
   syncQuotaCountdownTimer();
@@ -172,7 +180,7 @@ async function switchPage(name, { fromHistory = false, replace = false } = {}) {
   $('#breadcrumb-page').textContent = t;
   $('#page-eyebrow').textContent = EYEBROWS[name];
   closeSidebar();
-  const loaders = { overview: loadOverview, accounts: () => Promise.all([loadAccounts(), loadRuntime()]), providers: loadProviders, models: loadModels, modeltest: loadModelTest, keys: loadKeys, clients: loadClients, logs: loadLogs, settings: loadSettings };
+  const loaders = { overview: loadOverview, accounts: () => Promise.all([loadAccounts(), loadRuntime()]), providers: loadProviders, models: loadModels, modeltest: loadModelTest, activation: () => loadActivationTasks(), priority: () => loadPlusPriority(true), fallback: () => loadFallbackPage(), keys: loadKeys, clients: loadClients, logs: loadLogs, settings: loadSettings };
   try { await loaders[name](); if (name !== 'overview') await refreshSide(); }
   catch (e) { toast(e.message, 'err', 5000); }
 }
@@ -198,7 +206,6 @@ function paintSide(o) {
   dot.className = 'stat-dot ' + (running ? 'on' : 'off');
   dot.querySelector('span').textContent = running ? '号池运行中' : '号池未就绪';
   $('#side-port').textContent = `界面 ${o.ports.ui} · 号池 ${o.pool.port}`;
-  $('#side-version').textContent = 'v' + o.version;
   $('#nav-accounts').textContent = o.accounts.total;
   $('#connection-state').className = 'connection-pill on';
   $('#connection-state span').textContent = '已连接';
@@ -211,7 +218,7 @@ async function refreshSide() {
     paintSide(o);
     paintBaseUrls(o);                                  // 两个页面的接入地址一起刷新
     if (S.page === 'overview') paintOverview(o);
-    if (S.page === 'settings' && S.fallbackMeta && !$('#btn-fallback-refresh').disabled
+    if (S.page === 'fallback' && S.fallbackMeta && !$('#btn-fallback-refresh').disabled
         && Date.now() - (S.fallbackStatusAt || 0) >= 15000) await loadPlusFallback(false);
     return o;
   } catch (e) {
@@ -1024,7 +1031,7 @@ function renderProviders() {
       `<span class="badge">${esc(p.prefix)}/${esc(m.alias)}</span>`).join(' ') || '<span class="muted tiny">未配置模型</span>';
     return `<tr>
       <td><div>${esc(p.label)}</div><div class="muted tiny mono">${esc(p.id)}</div></td>
-      <td><div class="mono muted provider-url">${esc(p.base_url)}</div><div class="provider-protocol">${p.kind === 'claude' ? 'Anthropic Messages' : p.kind === 'codex' ? 'OpenAI Responses' : '自动识别协议'}</div></td>
+      <td><div class="mono muted provider-url">${esc(p.base_url)}</div><div class="provider-protocol">${p.kind === 'claude' ? 'Anthropic Messages' : p.kind === 'codex' ? 'OpenAI Responses' : p.kind === 'openai' ? 'OpenAI Chat 兼容' : '自动识别协议'}</div></td>
       <td><code>${esc(p.prefix)}/</code></td>
       <td><div class="provider-models">${models}</div></td>
       <td><label class="switchline"><input type="checkbox" data-ptoggle="${esc(p.id)}" ${p.enabled ? 'checked' : ''} aria-label="启用 ${esc(p.label)}"></label></td>
@@ -1073,6 +1080,12 @@ function providerModelRow(m) {
   </div>`;
 }
 
+function syncProviderCloakingOption() {
+  const active = $('#p-kind').value === 'codex';
+  $('#p-cloaking-option').classList.toggle('hidden', !active);
+  $('#p-disable-codex-cloaking').disabled = !active;
+}
+
 function openProviderDialog(p) {
   S.editingProvider = p ? p.id : null;
   $('#provider-dlg-title').textContent = p ? '编辑提供商' : '添加提供商';
@@ -1082,12 +1095,15 @@ function openProviderDialog(p) {
   $('#p-key').value = p ? p.api_key : '';
   $('#p-enabled').checked = p ? p.enabled : true;
   $('#p-kind').value = p ? p.kind || '' : '';
+  $('#p-disable-codex-cloaking').checked = p?.disable_codex_cloaking === true;
+  syncProviderCloakingOption();
   $('#p-test-msg').textContent = '';
   const models = (p && p.models && p.models.length) ? p.models : [{ alias: '', display: '', name: '' }];
   $('#p-models').innerHTML = models.map(providerModelRow).join('');
   $('#dlg-provider').classList.remove('hidden');
 }
 
+$('#p-kind').addEventListener('change', syncProviderCloakingOption);
 $('#btn-add-provider').onclick = () => openProviderDialog(null);
 $('#btn-p-cancel').onclick = () => $('#dlg-provider').classList.add('hidden');
 $('#btn-p-addmodel').onclick = () => {
@@ -1127,6 +1143,7 @@ $('#btn-p-save').onclick = async () => {
     api_key: $('#p-key').value.trim(),
     enabled: $('#p-enabled').checked,
     models: collectProviderModels(), kind: $('#p-kind').value,
+    disable_codex_cloaking: $('#p-kind').value === 'codex' && $('#p-disable-codex-cloaking').checked,
   };
   if (!body.base_url || !body.api_key) { toast('请填写接口地址和 API Key', 'err'); return; }
   try { const url = new URL(body.base_url); if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error(); } catch (e) { toast('请输入有效的 HTTP 或 HTTPS 接口地址，不含密钥、查询参数或片段', 'err'); return; }
@@ -1159,12 +1176,18 @@ function mtTargetsFromList() {
 }
 
 async function loadModelTest() {
-  try {
-    const b = await api('/api/modeltrace/bank');
-    $('#mt-bank-info').textContent = b.ok
-      ? `指纹库 ${b.model_count} 个模型 · ${String(b.built_at || '').slice(0, 10)} 构建`
-      : `指纹库不可用：${b.error}`;
-  } catch (e) { $('#mt-bank-info').textContent = '指纹库状态未知'; }
+  let bank = null;
+  try { bank = await api('/api/modeltrace/bank'); } catch (e) { bank = null; }
+  const v6 = !!(bank && bank.ok && bank.engine === 'v6');
+  const bankText = bank && bank.ok
+    ? `指纹库 ${bank.model_count} 模型`
+    : `指纹库不可用${bank && bank.error ? '：' + bank.error : ''}`;
+  $('#mt-bank-info').innerHTML = esc(bankText) + (v6
+    ? ' · <span class="mt-engine on">v6 开集判定</span>'
+    : ' · <span class="mt-engine off">旧库，建议点「更新指纹库」</span>');
+  $('#mt-bank-info').title = bank && bank.ok
+    ? `构建于 ${String(bank.built_at || '').slice(0, 10)} · 判定引擎 ${v6 ? 'Absolute-Dominance v6（含库外概率）' : '统一全局稳健数字指纹'}`
+    : '';
 
   if (!S.mt.targets) {
     try { S.mt.targets = await api('/api/modeltrace/targets'); }
@@ -1217,29 +1240,51 @@ $('#btn-mt-bank-update').onclick = async () => {
   b.disabled = false; b.textContent = '更新指纹库';
 };
 
-function mtRowHtml(r) {
-  const isRelay = r.via === 'relay';
-  const who = isRelay
-    ? `${esc(r.provider_label || r.provider || '提供商')}<div class="muted tiny">提供商</div>`
-    : `${esc(r.email || r.file)}<div class="muted tiny">账号</div>`;
+function mtPct(v) {
+  const p = (v || 0) * 100;
+  if (p > 0 && p < 0.1) return '<0.1%';
+  return (Math.round(p * 10) / 10) + '%';
+}
+
+function mtDetailHtml(r, index) {
+  const list = (r.results || []).slice().sort((a, b) => b.probability - a.probability);
+  if (!list.length) return '';
+  const top = Math.max(list[0].probability || 0, 1e-9);
+  const cells = list.map(x => {
+    const w = Math.max(1.5, Math.round((x.probability / top) * 100));
+    return `<div class="mt-prob"><span class="mt-prob-name">${esc(x.display_name || x.model)}</span>
+      <span class="mt-prob-bar"><i style="width:${w}%"></i></span>
+      <span class="mt-prob-val">${mtPct(x.probability)}</span></div>`;
+  }).join('');
+  return `<tr class="mt-detail hidden" data-mt-detail="${index}">
+    <td colspan="7"><div class="mt-probs">${cells}</div></td></tr>`;
+}
+
+function mtRowHtml(r, index) {
+  const who = `${esc(r.label || '—')}<div class="muted tiny">${r.kind === 'account' ? '账号直连' : '提供商'}</div>`;
   if (!r.ok) {
     return `<tr><td>${who}</td><td class="mono">${esc(r.model || '—')}</td>
       <td colspan="4" class="muted">${esc(r.error || '失败')}</td>
       <td class="muted">${r.elapsed != null ? r.elapsed + ' s' : '—'}</td></tr>`;
   }
-  const badge = ['match', 'close', 'mismatch', 'outside', 'weak'].includes(r.verdict)
-    ? r.verdict : '';
-  const cand = (r.top || []).slice(0, 3)
-    .map(t => `${esc(t.model)} ${Math.round(t.probability * 100)}%`).join(' · ');
+  const accepted = r.decision === 'accept';
+  const badge = accepted ? 'match' : 'outside';
+  const verdict = accepted ? '一致：' + esc(r.accepted || r.prediction) : '拒绝归因';
+  const reason = accepted ? '' : `<div class="muted tiny">${esc(r.reject_reason || '未达显著优势阈值')}</div>`;
+  const top3 = (r.results || []).slice(0, 3)
+    .map(x => `${esc(x.display_name || x.model)} ${mtPct(x.probability)}`).join(' · ');
+  const fam = (r.family_probabilities || [])[0];
+  const rerouted = r.rerouted ? `<div class="muted tiny">实际走了 ${esc(r.rerouted)}</div>` : '';
   return `<tr>
     <td>${who}</td>
-    <td class="mono">${esc(r.model)}<div class="muted tiny">→ ${esc(r.upstream)}</div></td>
-    <td><b>${esc(r.prediction)}</b><div class="muted tiny">${cand}</div></td>
-    <td>${Math.round((r.probability || 0) * 100)}%</td>
-    <td class="muted">${esc(r.family || '')}<div class="muted tiny">${Math.round((r.family_probability || 0) * 100)}%</div></td>
-    <td><span class="badge ${badge}">${esc(r.verdict_text)}</span></td>
+    <td class="mono">${esc(r.model)}<div class="muted tiny">→ ${esc(r.upstream || '')}</div>${rerouted}</td>
+    <td><b>${esc(r.prediction)}</b><div class="muted tiny">${top3}</div></td>
+    <td>${mtPct(r.probability)}<div class="muted tiny">库外 ${mtPct(r.unknown_probability)}</div></td>
+    <td class="muted">${fam ? esc(fam.display_name) : ''}<div class="muted tiny">${fam ? mtPct(fam.probability) : ''}</div></td>
+    <td><span class="badge ${badge}">${verdict}</span>${reason}
+      <div><button class="btn tiny ghost" type="button" data-mt-toggle="${index}">概率明细</button></div></td>
     <td class="muted">${r.elapsed} s</td>
-  </tr>`;
+  </tr>` + mtDetailHtml(r, index);
 }
 
 function paintMt(job) {
@@ -1247,57 +1292,88 @@ function paintMt(job) {
   $('#mt-result-card').classList.remove('hidden');
   const rows = job.rows || [];
   $('#tb-mt').innerHTML = rows.length
-    ? rows.map(mtRowHtml).join('')
+    ? rows.map((r, i) => mtRowHtml(r, i)).join('')
     : '<tr><td colspan="7" class="empty">正在测试…</td></tr>';
   const ok = rows.filter(r => r.ok).length;
-  $('#mt-summary').textContent = `${rows.length}/${job.total} 已完成 · 成功 ${ok}`;
+  const accept = rows.filter(r => r.ok && r.decision === 'accept').length;
+  $('#mt-summary').textContent = `${rows.length}/${job.total} 已完成 · 成功 ${ok} · 判定一致 ${accept}`;
 }
+
+$('#tb-mt').addEventListener('click', e => {
+  const btn = e.target.closest('[data-mt-toggle]');
+  if (!btn) return;
+  const detail = $('#tb-mt').querySelector(`[data-mt-detail="${btn.dataset.mtToggle}"]`);
+  if (detail) detail.classList.toggle('hidden');
+});
 
 async function pollMt() {
   const jid = S.mt.job;
   if (!jid) return;
   let job;
-  try { job = await api(`/api/modeltrace/job/${jid}`); } catch (e) { clearInterval(S.mt.timer); S.mt.job = null; $('#btn-mt-run').disabled = false; $('#btn-mt-cancel').disabled = true; $('#mt-progress').textContent = '测试状态查询失败，请刷新后重试'; toast(e.message, 'err'); return; }
+  try {
+    job = await api('/api/modeltrace/job/' + jid);
+  } catch (e) {
+    clearInterval(S.mt.timer); S.mt.job = null;
+    $('#btn-mt-run').disabled = false; $('#btn-mt-cancel').disabled = true;
+    $('#mt-progress').textContent = '测试状态查询失败：' + e.message;
+    toast(e.message, 'err'); return;
+  }
   if (jid !== S.mt.job) return;
   S.mt.rows = job.rows || [];
   paintMt(job);
-  $('#mt-progress').textContent = `进度 ${job.done}/${job.total}`;
+  $('#mt-progress').textContent = `进度 ${job.done}/${job.total}` + (job.phase && job.status === 'running' ? ` · ${job.phase}` : '');
   if (job.status !== 'running') {
     clearInterval(S.mt.timer); S.mt.timer = null;
     $('#btn-mt-run').disabled = false;
     $('#btn-mt-cancel').disabled = true;
     const statusText = { done: '测试完成', cancelled: '已取消', failed: '测试失败' }[job.status] || job.status;
     $('#mt-progress').textContent = `${statusText} · 用时 ${job.elapsed} 秒`
-      + (job.rounds === 1 ? ' · 单条样本，概率数字会偏低；想更稳就勾「每项测 3 条」' : '');
-    if (job.error) toast(job.error, 'err');
-    else toast(statusText, job.status === 'done' ? 'ok' : '');
+      + (job.rounds === 1 ? ' · 单条样本，概率会偏保守；想更稳就勾「每项测 3 条」' : '');
+    toast(statusText, job.status === 'done' ? 'ok' : '');
     S.mt.job = null;
-    // 测试会消耗额度，回来后刷新一下账号页的数字
     S.usage = {};
     loadUsage(false);
   }
 }
 
 $('#btn-mt-run').onclick = async () => {
-  const pick = mtTargetsFromList();
-  const n = pick.models.length + pick.relays.length;
-  if (!n) { toast('先选至少一个模型', 'err'); return; }
-  if (pick.models.length && !pick.accounts.length) {
-    toast('测订阅池模型要先选账号；只测提供商模型可以不选账号', 'err'); return;
-  }
+  const t = S.mt.targets || {};
+  const accounts = $$('#mt-accounts input:checked').map(x => x.value);
+  const models = $$('#mt-models input:checked').map(x => x.value).filter(v => v.startsWith('p:')).map(v => v.slice(2));
+  const relays = $$('#mt-providers input:checked').map(x => x.value).map(k => {
+    const s = k.slice(2), i = s.indexOf('|');
+    return { provider: s.slice(0, i), model: s.slice(i + 1) };
+  });
+  if (models.length && !accounts.length) { toast('测订阅池模型要先选账号；只测提供商模型可以不选账号', 'err'); return; }
+  const accInfo = new Map((t.accounts || []).map(a => [a.file, a]));
+  const modelInfo = new Map((t.models || []).map(m => [m.alias, m]));
+  const relayInfo = new Map((t.provider_models || []).map(m => [m.key, m]));
+  const targets = [];
+  accounts.forEach(file => {
+    const a = accInfo.get(file) || {};
+    models.forEach(alias => {
+      const m = modelInfo.get(alias) || {};
+      targets.push({ kind: 'account', account: file, provider: a.provider || '', label: a.email || file, model: alias, upstream: m.upstream || '' });
+    });
+  });
+  relays.forEach(r => {
+    const m = relayInfo.get(`r:${r.provider}|${r.model}`) || {};
+    targets.push({ kind: 'relay', provider: r.provider, label: m.provider_label || r.provider,
+      model: m.exposed || `${r.provider}/${r.model}`, upstream: m.upstream || r.model });
+  });
+  if (!targets.length) { toast('先选至少一个账号+模型，或一个提供商模型', 'err'); return; }
   $('#btn-mt-run').disabled = true;
   $('#btn-mt-cancel').disabled = false;
   $('#mt-progress').textContent = '正在启动…';
   S.mt.rows = [];
   try {
-    const r = await api('/api/modeltrace/run', {
+    const job = await api('/api/modeltrace/run', {
       method: 'POST',
-      body: { ...pick, rounds: $('#mt-accurate').checked ? 3 : 1 },
+      body: { targets, rounds: $('#mt-accurate').checked ? 3 : 1 },
     });
-    if (!r.ok) { toast(r.error || '启动失败', 'err'); $('#btn-mt-run').disabled = false; $('#btn-mt-cancel').disabled = true; return; }
-    S.mt.job = r.job;
-    $('#mt-progress').textContent =
-      `已排入 ${r.total} 个组合 · 每项 ${r.rounds} 条挑战（${r.expected_count} 个数字起）`;
+    if (!job.ok) throw new Error(job.error || '启动失败');
+    S.mt.job = job.job;
+    $('#mt-progress').textContent = `已排入 ${job.total} 个组合 · 每项 ${job.rounds} 条挑战`;
     clearInterval(S.mt.timer);
     S.mt.timer = setInterval(pollMt, 1500);
     pollMt();
@@ -1310,7 +1386,7 @@ $('#btn-mt-run').onclick = async () => {
 
 $('#btn-mt-cancel').onclick = async () => {
   if (!S.mt.job) return;
-  try { await api(`/api/modeltrace/job/${S.mt.job}/cancel`, { method: 'POST' }); } catch (e) { }
+  try { await api('/api/modeltrace/job/' + S.mt.job + '/cancel', { method: 'POST' }); } catch (e) { }
   $('#btn-mt-cancel').disabled = true;
   $('#mt-progress').textContent = '正在取消…';
 };
@@ -1565,7 +1641,6 @@ $('#btn-key-save').onclick = async () => {
 const CLIENT_STATUS = {
   ok: { label: '已接入', cls: 'ok' },
   drift: { label: '地址已失效', cls: 'err' },
-  conflict: { label: '模型目录冲突', cls: 'err' },
   missing: { label: '未安装', cls: 'off' },
   broken: { label: '配置损坏', cls: 'err' },
 };
@@ -1619,7 +1694,6 @@ function clientCardHtml(c) {
   } else if (c.status === 'broken') {
     warn = `<div class="notice mt16">${esc(c.error || '配置文件无法解析')}</div>`;
   }
-  if (c.warning) warn += `<div class="notice mt16">${esc(c.warning)}</div>`;
 
   const keyOptions = keys.map(k => `<option value="${k.id}" ${k.id === d.keyId ? 'selected' : ''}>${esc(k.name)}（${esc(k.model_list.includes('*') ? '全部模型' : k.model_list.length + ' 个模型')}）</option>`).join('');
   const modelOptions = catalog.map(id => `<option value="${esc(id)}" ${id === d.model ? 'selected' : ''}>${esc(id)}</option>`).join('');
@@ -1634,7 +1708,6 @@ function clientCardHtml(c) {
     <div class="field"><label>默认模型</label><select data-cl-model="${c.id}" ${catalog.length ? '' : 'disabled'}>${modelOptions || '<option value="">这把 Key 没有可用模型</option>'}</select></div>
     ${roleBox}
     <button class="btn primary client-apply" data-cl-apply="${c.id}" ${catalog.length ? '' : 'disabled'}>${c.installed ? '写入并切换' : '创建配置'}</button>
-    ${c.id === 'codex' ? '<button class="btn danger-ghost" data-cl-disconnect="codex">退出号池，恢复官方登录</button>' : ''}
   </div>`;
 }
 
@@ -1642,18 +1715,6 @@ function renderClients() {
   const meta = S.clientMeta;
   if (!meta) return;
   $('#client-list').innerHTML = meta.clients.map(clientCardHtml).join('');
-  $$('[data-cl-disconnect]').forEach(btn => {
-    btn.onclick = async () => {
-      if (!await confirmAction('将恢复 Codex 官方配置，不删除登录凭据。请关闭当前 Codex，在终端执行 codex login 登录自己的账号，再重新启动。', '退出号池', '退出号池')) return;
-      await withBusy(btn, async () => {
-        const res = await api('/api/clients/codex/disconnect', { method: 'POST' });
-        S.clientMeta.clients = res.clients;
-        delete S.clientDraft.codex;
-        renderClients();
-        toast('已恢复官方配置，请重启 Codex；未登录时执行 codex login。', 'ok');
-      });
-    };
-  });
   $$('[data-cl-key]').forEach(sel => {
     sel.onchange = () => {
       const cid = sel.dataset.clKey, d = S.clientDraft[cid], c = meta.clients.find(x => x.id === cid);
@@ -1694,8 +1755,7 @@ function renderClients() {
         S.clientMeta.clients = res.clients;
         renderClients();
         const name = String(res.backup || '').split(/[\\/]/).pop();
-        const disabled = (res.disabled || []).length ? `已停用其它工具设置的 ${res.disabled.join('、')}（会覆盖号池模型目录），原值已注释保留。` : '';
-        toast(`${c.label} 已写入${name ? '，原文件备份 ' + name : ''}。${disabled}重启客户端后生效。`, 'ok', disabled ? 12000 : 6000);
+        toast(`${c.label} 已写入${name ? '，原文件备份 ' + name : ''}。重启客户端后生效。`, 'ok', 6000);
       } catch (e) {
         toast(e.message, 'err', 6000);
       } finally {
@@ -1756,13 +1816,16 @@ async function loadSettings() {
   $('#f-proxy').value = s.proxy_url || '';
   $('#f-admin-password').value = s.admin_password || '';
   $('#f-autostart').checked = !!s.autostart;
+  S.settingsDirty = false;
+}
+
+async function loadFallbackPage() {
+  const s = await ensureSettings(true);
   const fallback = s.plus_fallback || {};
   $('#f-plus-fallback-enabled').checked = !!fallback.enabled;
   $('#f-plus-fallback-interval').value = fallback.check_interval || 30;
-  S.settingsDirty = false;
+  S.fallbackDirty = false;
   await loadPlusFallback(true);
-  await loadPlusPriority(true);
-  await loadActivationTasks();
 }
 
 function paintActivationTasks() {
@@ -1809,7 +1872,7 @@ $('#btn-activation-create').onclick = async () => {
   finally { btn.disabled = false; }
 };
 setInterval(() => {
-  if (!$('#page-settings').classList.contains('hidden')) loadActivationTasks();
+  if (!$('#page-activation').classList.contains('hidden')) loadActivationTasks();
 }, 15000);
 
 function paintPlusPriority() {
@@ -1902,7 +1965,7 @@ async function loadPlusFallback(render = false, force = false) {
           <div class="fallback-flow"><span class="mono">${esc(src.id)}</span><span class="muted">全部限额 →</span><select data-fallback-source="${esc(src.id)}" aria-label="${esc(src.display)} 的备用模型">${options}</select></div>
           <p class="tiny">当前路径：<span class="mono" data-fallback-actual></span></p><p class="muted tiny" data-fallback-restore></p></div>`;
       }).join('') || '<p class="muted tiny">先在模型配置中启用 Plus 池并添加模型。</p>';
-      $$('[data-fallback-source]').forEach(sel => { sel.onchange = () => { S.settingsDirty = true; paintFallbackPaths(); }; });
+      $$('[data-fallback-source]').forEach(sel => { sel.onchange = () => { S.fallbackDirty = true; paintFallbackPaths(); }; });
     }
     paintFallbackPaths();
   } catch (e) {
@@ -1912,8 +1975,8 @@ async function loadPlusFallback(render = false, force = false) {
   } finally { btn.disabled = false; }
 }
 $('#btn-fallback-refresh').onclick = () => loadPlusFallback(!S.fallbackMeta, true);
-$('#f-plus-fallback-enabled').onchange = () => { S.settingsDirty = true; paintFallbackPaths(); };
-$('#f-plus-fallback-interval').oninput = paintFallbackPaths;
+$('#f-plus-fallback-enabled').onchange = () => { S.fallbackDirty = true; paintFallbackPaths(); };
+$('#f-plus-fallback-interval').oninput = () => { S.fallbackDirty = true; paintFallbackPaths(); };
 
 $('#btn-save-settings').onclick = async () => {
   const body = {
@@ -1923,12 +1986,6 @@ $('#btn-save-settings').onclick = async () => {
     admin_password: $('#f-admin-password').value.trim(),
     autostart: $('#f-autostart').checked,
   };
-  if (S.fallbackMeta) {
-    body.plus_fallback = fallbackDraft();
-    const f = body.plus_fallback;
-    if (!Number.isInteger(f.check_interval) || f.check_interval < 15 || f.check_interval > 300) { toast('额度检查间隔必须是 15–300 秒的整数', 'err'); return; }
-    if (f.enabled && !Object.keys(f.models).length) { toast('请至少选择一条 Plus 备用路径', 'err'); return; }
-  } else if ($('#f-plus-fallback-enabled').checked) { toast('请先成功加载备用路由，再保存设置', 'err'); return; }
   if (![body.ui_port, body.pool_port].every(p => Number.isInteger(p) && p >= 1024 && p <= 65535)) { toast('端口必须是 1024–65535 之间的整数', 'err'); return; }
   if (body.ui_port === body.pool_port) { toast('界面端口和内部号池端口不能相同', 'err'); return; }
   const previous = S.settings || {};
@@ -1945,6 +2002,31 @@ $('#btn-save-settings').onclick = async () => {
     loadOverview();
   } catch (e) { toast(e.message, 'err'); }
   finally { save.disabled = false; }
+};
+
+$('#btn-save-fallback').onclick = async () => {
+  if (!S.fallbackMeta) { toast('备用配置尚未加载，请点「立即检查额度」后重试', 'err'); return; }
+  const draft = fallbackDraft();
+  if (!Number.isInteger(draft.check_interval) || draft.check_interval < 15 || draft.check_interval > 300) { toast('额度检查间隔必须是 15–300 秒的整数', 'err'); return; }
+  if (draft.enabled && !Object.keys(draft.models).length) { toast('请至少选择一条 Plus 备用路径', 'err'); return; }
+  const btn = $('#btn-save-fallback'); if (btn.disabled) return; btn.disabled = true;
+  try {
+    const cur = await api('/api/settings');
+    const r = await api('/api/settings', { method: 'PUT', body: {
+      ui_port: cur.ui_port,
+      pool_port: cur.pool_port,
+      proxy_url: cur.proxy_url || '',
+      admin_password: cur.admin_password || '',
+      autostart: !!cur.autostart,
+      plus_fallback: draft,
+    }});
+    S.fallbackDirty = false;
+    $('#fallback-save-hint').textContent = r.restarted ? '已保存，号池已重启' : '已保存';
+    toast('备用路由已保存', 'ok');
+    await ensureSettings(true);
+    await loadPlusFallback(false, true);
+  } catch (e) { toast(e.message, 'err'); }
+  finally { btn.disabled = false; }
 };
 
 $('#btn-goto-providers').onclick = () => switchPage('providers');
@@ -1970,14 +2052,14 @@ $('#btn-gen-password').onclick = () => {
 $('#btn-open-folder').onclick = async () => {
   await withBusy($('#btn-open-folder'), async () => {
     const r = await api('/api/system/open-folder', { method: 'POST' });
-    toast((r.opened === false ? '数据目录：' : '已打开：') + r.dir, 'ok');
+    toast('已打开：' + r.dir, 'ok');
   });
 };
 $('#btn-quit').onclick = async () => {
-  if (!await confirmAction('退出前会将使用号池的 Codex 恢复为官方配置。请重启 Codex，未登录时执行 codex login 登录自己的账号。其它代理客户端将无法使用，需要重新启动程序。', '退出程序', '退出程序')) return;
+  if (!await confirmAction('退出后客户端将无法使用，需要重新双击程序启动。', '退出程序', '退出程序')) return;
   await withBusy($('#btn-quit'), async () => {
     await api('/api/system/quit', { method: 'POST' });
-    document.body.innerHTML = '<div style="padding:60px;text-align:center;font:16px sans-serif;color:#6b7280">程序已退出，Codex 已退出号池。请重启 Codex；未登录时在终端执行 codex login 登录自己的账号。可以关闭这个页面。</div>';
+    document.body.innerHTML = '<div style="padding:60px;text-align:center;font:16px sans-serif;color:#6b7280">程序已退出，可以关闭这个页面。</div>';
   });
 };
 
@@ -2050,8 +2132,9 @@ $('#btn-reveal-key').onclick = () => {
   $('#btn-reveal-key').setAttribute('aria-label', key.type === 'password' ? '显示密钥' : '隐藏密钥');
 };
 $('#page-settings').addEventListener('input', () => { S.settingsDirty = true; });
+$('#page-fallback').addEventListener('input', () => { S.fallbackDirty = true; });
 window.addEventListener('beforeunload', e => {
-  if (S.modelsDirty || S.settingsDirty) { e.preventDefault(); e.returnValue = ''; }
+  if (S.modelsDirty || S.settingsDirty || S.fallbackDirty) { e.preventDefault(); e.returnValue = ''; }
 });
 $('#login-password').addEventListener('keydown', e => { if (e.key === 'Enter') $('#login-submit').click(); });
 document.addEventListener('click', e => {

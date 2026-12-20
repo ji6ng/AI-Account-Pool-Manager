@@ -64,3 +64,24 @@
 .client-role-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 10px;margin-top:6px}
 .client-role-grid .field{margin:8px 0 0}
 @media(max-width:720px){.client-grid{grid-template-columns:1fr}.client-role-grid{grid-template-columns:1fr}}
+
+/* 独立调度页：检查间隔一行显示，避免换行挤字 */
+.fallback-interval{white-space:nowrap;flex-shrink:0}
+
+/* 侧边栏品牌图标：改用程序自带的 logo.png，去掉原来的线框底 */
+.brand-mark{border:0;background:transparent;padding:0;border-radius:10px;overflow:hidden}
+.brand-mark img{display:block;width:38px;height:38px;object-fit:cover;border-radius:10px}
+
+/* 模型测试：本地 v6 判定状态与逐模型概率明细 */
+.mt-engine.on{color:var(--ok);font-weight:500}
+.mt-engine.off{color:var(--warn);font-weight:500}
+.mt-detail>td{padding:0;background:var(--surface)}
+.mt-probs{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:3px 26px;padding:12px 14px}
+.mt-prob{display:flex;align-items:center;gap:8px;font-size:12px;line-height:1.9}
+.mt-prob-name{flex:0 0 132px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.mt-prob-bar{flex:1;height:6px;background:var(--line);border-radius:3px;overflow:hidden}
+.mt-prob-bar i{display:block;height:100%;background:var(--primary);border-radius:3px}
+.mt-prob-val{flex:0 0 52px;text-align:right;color:var(--muted);font-variant-numeric:tabular-nums}
+
+/* 模型测试结果表：来源列放账号邮箱，允许长邮箱折行但不吃掉整行宽度 */
+#tb-mt td:first-child{max-width:250px;overflow-wrap:anywhere;word-break:break-word}
