@@ -2,12 +2,12 @@
 (() => {
 if (!document.getElementById('dlg-key-connect') || !document.getElementById('plus-fallback-card')) {
   const target = new URL(location.href);
-  target.searchParams.set('ui', '1.2.19'); target.searchParams.set('refresh', String(Date.now()));
+  target.searchParams.set('ui', '1.2.20'); target.searchParams.set('refresh', String(Date.now()));
   location.replace(target.toString());
   return;
 }
 /* AI 号池管理器 · 前端逻辑（无框架、无构建步骤） */
-const UI_BUILD = 'sched.10';  /* 前端构建标记：改前端时同步递增，仅在 <html data-ui-build> 上可见 */
+const UI_BUILD = 'sched.11';  /* 前端构建标记：改前端时同步递增，仅在 <html data-ui-build> 上可见 */
 document.documentElement.dataset.uiBuild = UI_BUILD;
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
