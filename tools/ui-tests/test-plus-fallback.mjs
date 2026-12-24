@@ -13,7 +13,7 @@ let snapshot = {state: 'disabled', reason: '备用路由未启用', total: 0, av
 const requests = [], errors = [], console = new VirtualConsole();
 console.on('jsdomError', e => errors.push(e.message));
 const dom = new JSDOM(fs.readFileSync(path.join(root, 'index.html'), 'utf8'), {
-  url: 'http://127.0.0.1:19326/#settings', runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: console,
+  url: 'http://127.0.0.1:19326/#fallback', runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: console,
 });
 const w = dom.window, d = w.document, q = s => d.querySelector(s);
 w.addEventListener('error', e => errors.push(e.message));
@@ -39,7 +39,7 @@ w.eval(fs.readFileSync(path.join(root, 'app.js'), 'utf8'));
 const tick = () => new Promise(r => setTimeout(r, 5));
 async function wait(fn) { for(let i = 0; i < 200; i++) { if(fn()) return; await tick(); } throw Error('UI wait timed out'); }
 function select(value) { const el = q('[data-fallback-source]'); el.value = value; el.dispatchEvent(new w.Event('change')); }
-async function save() { q('#btn-save-settings').click(); await wait(() => !q('#btn-save-settings').disabled && !q('#btn-fallback-refresh').disabled); await tick(); }
+async function save() { q('#btn-save-fallback').click(); await wait(() => !q('#btn-save-fallback').disabled && !q('#btn-fallback-refresh').disabled); await tick(); }
 async function refresh() { q('#btn-fallback-refresh').click(); await wait(() => !q('#btn-fallback-refresh').disabled); }
 let count = 0;
 function check(label, fn) { fn(); count++; process.stdout.write('PASS ' + label + '\n'); }
@@ -52,7 +52,7 @@ try {
   });
   q('#f-plus-fallback-enabled').click();
   let before = requests.filter(r => r.method === 'PUT').length;
-  q('#btn-save-settings').click(); await tick();
+  q('#btn-save-fallback').click(); await tick();
   check('enabled empty mapping is rejected before writing', () => {
     assert.equal(requests.filter(r => r.method === 'PUT').length, before);
     assert.ok(q('#toast').textContent.includes('至少选择一条'));
@@ -86,7 +86,7 @@ try {
   });
   q('#f-plus-fallback-interval').value = 1;
   before = requests.filter(r => r.method === 'PUT').length;
-  q('#btn-save-settings').click(); await tick();
+  q('#btn-save-fallback').click(); await tick();
   check('invalid polling interval blocks save', () => assert.equal(requests.filter(r => r.method === 'PUT').length, before));
   q('#f-plus-fallback-interval').value = 30;
   q('#f-plus-fallback-enabled').click();

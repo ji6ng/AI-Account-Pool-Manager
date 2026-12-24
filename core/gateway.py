@@ -958,7 +958,14 @@ def _pool_suggest(cfg: Dict[str, Any], key: str) -> List[str]:
     if key in ("plus", "pro"):
         # 只管列已经跑通的那几个。excluded_models 里的名字（gpt-6-luna、gpt-5.6-*）
         # 号池压根不认，当候选列出来等于给人挖坑：选了必报 unknown provider。
-        names |= {"gpt-6.1-sol", "gpt-6-sol", "gpt-6-astra"}
+        names |= {
+            "gpt-6.3-astra",
+            "gpt-6.2-astra",
+            "gpt-6.2-sol",
+            "gpt-6.1-sol",
+            "gpt-6-sol",
+            "gpt-6-astra",
+        }
     if key == "gemini":
         names |= set(gemini_direct.PRO_MODELS.values())
         names |= {"gemini-3-flash", "gemini-3.8-flash-high",
@@ -1046,7 +1053,7 @@ ANTHROPIC_TIERS: Tuple[str, ...] = ("sonnet", "opus", "haiku", "fable", "mythos"
 # 但不再出现在菜单里；进来时照样翻译成真实模型（见 _anthropic_target）。
 ANTHROPIC_ROUTES: Tuple[Tuple[str, str, str, str], ...] = (
     # 每条的目标必须是「号池真的认得」的别名，否则客户端选中就 404。
-    # Codex 侧只有 gpt-6.1-sol / gpt-6-sol / gpt-6-astra 三个上游可用，
+    # Codex 侧已支持 gpt-6.3-astra / gpt-6.2-astra / gpt-6.2-sol / gpt-6.1-sol / gpt-6-sol / gpt-6-astra，
     # gpt-6.1-terra、gpt-6-luna、gpt-5.6-* 号池一律 unknown provider。
     # sonnet 档 —— Plus 号池（日常主力，Claude Code 默认走这一档）
     ("claude-sonnet-4-5", "Plus · GPT 6.1 Sol", "sonnet", "plus-gpt-6.1-sol"),

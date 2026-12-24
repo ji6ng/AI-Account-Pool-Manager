@@ -49,7 +49,7 @@ Linux 模式按以下优先级解析（Windows/macOS 仍使用原生行为）：
 使用 Linux Python 创建 venv，安装 `requirements.txt`，执行
 `bash tools/fetch_cli_proxy_api.sh`，再执行 `python build.py`。
 输出 `dist/AI号池管理器-linux/` 和保留执行权限、符号链接的 tar.gz。
-默认下载 CLIProxyAPI v8.0.40 并校验 SHA-256；可通过 VERSION 和 DEST 覆盖版本与目标。
+默认下载 CLIProxyAPI v8.1.37 并校验 SHA-256；可通过 VERSION 和 DEST 覆盖版本与目标。
 二进制只支持 glibc 不低于构建机的系统，并可能受内置代理自身的 glibc 要求限制；
 不适用于 musl/Alpine。建议在计划支持的最旧 glibc 系统上构建，分架构发布。
 

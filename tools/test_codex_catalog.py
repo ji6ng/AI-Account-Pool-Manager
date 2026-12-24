@@ -164,6 +164,22 @@ class CatalogTests(unittest.TestCase):
         request = Request({"type": "http", "headers": [], "query_string": b"client_version=0.164.0"})
         self.assertFalse(gateway._is_codex(request))
 
+    def test_63_astra_catalog_capabilities_do_not_pollute_sol_models(self):
+        from core import codexcat
+        cat = codexcat.catalog([
+            ("plus-gpt-6.3-astra", "Plus · GPT 6.3 Astra", "Astra 6.3"),
+            ("plus-gpt-6.1-sol", "Plus · GPT 6.1 Sol", "Sol 6.1"),
+        ])
+        astra, sol = cat["models"]
+        self.assertEqual(astra["context_window"], 272000)
+        self.assertEqual(astra["max_context_window"], 872000)
+        self.assertEqual(astra["input_modalities"], ["text", "image", "audio"])
+        self.assertIn("persistent", [r["effort"] for r in astra["supported_reasoning_levels"]])
+        self.assertTrue(astra["supports_parallel_tool_calls"])
+        self.assertEqual(sol["context_window"], 500000)
+        self.assertEqual(sol["input_modalities"], ["text", "image"])
+        self.assertNotIn("persistent", [r["effort"] for r in sol["supported_reasoning_levels"]])
+
 
 if __name__ == "__main__":
     unittest.main()

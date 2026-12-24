@@ -1529,7 +1529,8 @@ function renderKeyConnectionModels(preferAstra = false) {
   const selected = $('#key-connect-model').value, catalog = keyScopeSummary(key).catalog;
   const ids = $('#key-connect-client').value === 'codex' ? catalog.slice(0, 20) : catalog;
   $('#key-connect-model').innerHTML = ids.map(id => `<option value="${esc(id)}">${esc(id)}</option>`).join('');
-  if (preferAstra && ids.includes('plus-gpt-6-astra')) $('#key-connect-model').value = 'plus-gpt-6-astra';
+  const preferredAstra = ['plus-gpt-6.3-astra', 'plus-gpt-6.2-astra', 'plus-gpt-6-astra'].find(id => ids.includes(id));
+  if (preferAstra && preferredAstra) $('#key-connect-model').value = preferredAstra;
   else if (ids.includes(selected)) $('#key-connect-model').value = selected;
 }
 function paintKeyConnection() {

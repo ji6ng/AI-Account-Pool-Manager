@@ -46,6 +46,7 @@ DEFAULTS: Dict[str, Any] = {
             "label": "Plus",
             "enabled": True,
             "models": [
+                {"alias": "plus-gpt-6.3-astra", "display": "Plus · GPT 6.3 Astra", "name": "gpt-6.3-astra"},
                 {"alias": "plus-gpt-6.1-sol", "display": "Plus · GPT 6.1 Sol", "name": "gpt-6.1-sol"},
                 {"alias": "plus-gpt-6-astra", "display": "Plus · GPT 6 Astra", "name": "gpt-6-astra"},
                 {"alias": "plus-gpt-6-sol", "display": "Plus · GPT 6 Sol", "name": "gpt-6-sol"},
@@ -55,6 +56,7 @@ DEFAULTS: Dict[str, Any] = {
             "label": "Pro",
             "enabled": True,
             "models": [
+                {"alias": "pro-gpt-6.3-astra", "display": "Pro · GPT 6.3 Astra", "name": "gpt-6.3-astra"},
                 {"alias": "pro-gpt-6.1-sol", "display": "Pro · GPT 6.1 Sol", "name": "gpt-6.1-sol"},
                 {"alias": "pro-gpt-6-astra", "display": "Pro · GPT 6 Astra", "name": "gpt-6-astra"},
                 {"alias": "pro-gpt-6-sol", "display": "Pro · GPT 6 Sol", "name": "gpt-6-sol"},
@@ -98,14 +100,44 @@ GEMINI_PRO = {
 
 # 2026-10 补的「上游确实有、但默认没暴露」的模型。
 # 只补一次（extras_v1 标记），用户删掉之后不会再被加回来。
-# 注意：plus / pro 池不要再往里塞，Codex 那边只认 gpt-6.1-sol / gpt-6-sol / gpt-6-astra
-# 三个上游名，gpt-6.1-terra、gpt-6-luna、gpt-5.6-* 写了也会被号池丢掉（unknown provider）。
+# 注意：Codex 上游只加号池已验证支持的名字（如 gpt-6.3-astra / gpt-6.2-* / gpt-6.1-sol / gpt-6-*），
+# gpt-6.1-terra、gpt-6-luna、gpt-5.6-* 写了也会被号池丢掉（unknown provider）。
 EXTRA_MODELS: Dict[str, list] = {
     "gemini": [
         {"alias": "gemini-claude-sonnet-4-6", "display": "Gemini · Claude Sonnet 4.6", "name": "claude-sonnet-4-6"},
         {"alias": "gemini-claude-opus-4-6", "display": "Gemini · Claude Opus 4.6", "name": "claude-opus-4-6-thinking"},
     ],
 }
+
+# 2026-12 升级 CLIProxyAPI v8.1.37 后为已有配置补齐 ChatGPT 6.3-Astra（一次性幂等迁移）。
+CODEX_63_ASTRA: Dict[str, Dict[str, str]] = {
+    "plus": {"alias": "plus-gpt-6.3-astra", "display": "Plus · GPT 6.3 Astra", "name": "gpt-6.3-astra"},
+    "pro": {"alias": "pro-gpt-6.3-astra", "display": "Pro · GPT 6.3 Astra", "name": "gpt-6.3-astra"},
+}
+
+
+def _ensure_codex_63_astra(data: Dict[str, Any]) -> bool:
+    if data.get("codex_63_astra_v1"):
+        return False
+    pools = data.get("pools") or {}
+    for key, entry in CODEX_63_ASTRA.items():
+        pool = pools.get(key)
+        if not isinstance(pool, dict):
+            continue
+        models = pool.get("models")
+        if not isinstance(models, list):
+            continue
+        exists = any(
+            isinstance(m, dict) and (
+                str(m.get("alias") or "") == entry["alias"]
+                or str(m.get("name") or "") == entry["name"]
+            )
+            for m in models
+        )
+        if not exists:
+            models.insert(0, dict(entry))
+    data["codex_63_astra_v1"] = True
+    return True
 
 
 def _ensure_extra_models(data: Dict[str, Any]) -> bool:
@@ -212,6 +244,8 @@ def load() -> Dict[str, Any]:
         if _ensure_gemini_pro(data):
             changed = True
         if _ensure_extra_models(data):
+            changed = True
+        if _ensure_codex_63_astra(data):
             changed = True
         if not data.get("internal_key"):
             data["internal_key"] = "sk-" + secrets.token_urlsafe(30)

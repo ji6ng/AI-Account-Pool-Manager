@@ -450,16 +450,40 @@ GEMINI_FIELDS: Dict[str, object] = {
     "max_context_window": 1000000,
 }
 
+# GPT-6.3-Astra 支持原生音频输入模态与 persistent 长任务推理档位，基础上下文窗口为 272K（最大 872K）。
+ASTRA_63_REASONING_LEVELS = list(TEMPLATE["supported_reasoning_levels"]) + [  # type: ignore[arg-type]
+    {"description": "Keep working on long-running tasks", "effort": "persistent"},
+]
+ASTRA_63_FIELDS: Dict[str, object] = {
+    "context_window": 272000,
+    "input_modalities": ["text", "image", "audio"],
+    "supported_reasoning_levels": ASTRA_63_REASONING_LEVELS,
+    "supports_parallel_tool_calls": True,
+    "supports_reasoning_summaries": True,
+    "supports_reasoning_summary_parameter": True,
+}
+
+
+def _is_astra_63(slug: str) -> bool:
+    low = (slug or "").lower()
+    return low.endswith("6.3-astra") or "gpt-6.3-astra" in low
+
 
 def catalog(entries: Iterable[Tuple[str, str, str]]) -> Dict[str, list]:
     """按 (slug, 显示名, 说明) 生成 Codex 目录。"""
     models: List[Dict[str, object]] = []
     for slug, display, desc in entries:
         m = dict(TEMPLATE)
+        m["input_modalities"] = list(TEMPLATE["input_modalities"])  # type: ignore[arg-type]
+        m["supported_reasoning_levels"] = [dict(x) for x in TEMPLATE["supported_reasoning_levels"]]  # type: ignore[union-attr]
         m["slug"] = slug
         m["display_name"] = display or slug
         m["description"] = desc or display or slug
         if slug.startswith("gemini-"):
             m.update(GEMINI_FIELDS)
+        elif _is_astra_63(slug):
+            m.update(ASTRA_63_FIELDS)
+            m["input_modalities"] = list(ASTRA_63_FIELDS["input_modalities"])  # type: ignore[arg-type]
+            m["supported_reasoning_levels"] = [dict(x) for x in ASTRA_63_REASONING_LEVELS]
         models.append(m)
     return {"models": models}

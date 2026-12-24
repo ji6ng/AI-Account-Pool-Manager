@@ -263,5 +263,57 @@ class AccountTests(Isolated):
         self.assertFalse(accounts.assign_pool(file.name,"plus")["ok"])
 
 
+class Codex63AstraTests(Isolated):
+    def test_default_pools_and_suggestions_include_63_astra(self):
+        cfg = settings.load()
+        plus_models = cfg["pools"]["plus"]["models"]
+        pro_models = cfg["pools"]["pro"]["models"]
+        self.assertEqual(plus_models[0]["alias"], "plus-gpt-6.3-astra")
+        self.assertEqual(plus_models[0]["name"], "gpt-6.3-astra")
+        self.assertEqual(pro_models[0]["alias"], "pro-gpt-6.3-astra")
+        self.assertEqual(pro_models[0]["name"], "gpt-6.3-astra")
+        self.assertIn("gpt-6.3-astra", gateway._pool_suggest(cfg, "plus"))
+        self.assertIn("gpt-6.3-astra", gateway._pool_suggest(cfg, "pro"))
+        self.assertEqual(gateway._claude_route("plus-gpt-6.3-astra", "sonnet"), "fable-plus-6.3-astra")
+        self.assertEqual(gateway._anthropic_target("fable-plus-6.3-astra", cfg), "plus-gpt-6.3-astra")
+        self.assertEqual(gateway._claude_route("pro-gpt-6.3-astra", "opus"), "fable-pro-6.3-astra")
+        self.assertEqual(gateway._anthropic_target("fable-pro-6.3-astra", cfg), "pro-gpt-6.3-astra")
+
+    def test_existing_settings_migrates_63_astra_once_and_respects_manual_removal(self):
+        legacy = {
+            "schema": 2,
+            "extras_v1": True,
+            "pools": {
+                "plus": {
+                    "label": "Plus",
+                    "enabled": True,
+                    "models": [
+                        {"alias": "plus-gpt-6.1-sol", "display": "Plus · GPT 6.1 Sol", "name": "gpt-6.1-sol"},
+                    ],
+                },
+                "pro": {
+                    "label": "Pro",
+                    "enabled": True,
+                    "models": [
+                        {"alias": "pro-gpt-6.1-sol", "display": "Pro · GPT 6.1 Sol", "name": "gpt-6.1-sol"},
+                    ],
+                },
+            },
+        }
+        settings.path().write_text(json.dumps(legacy), encoding="utf-8")
+        settings.reset_cache()
+        migrated = settings.load()
+        self.assertTrue(migrated.get("codex_63_astra_v1"))
+        self.assertEqual(migrated["pools"]["plus"]["models"][0]["alias"], "plus-gpt-6.3-astra")
+        self.assertEqual(migrated["pools"]["pro"]["models"][0]["alias"], "pro-gpt-6.3-astra")
+
+        # User manually removes plus-gpt-6.3-astra; reload must not force it back
+        remaining = [m for m in migrated["pools"]["plus"]["models"] if m["alias"] != "plus-gpt-6.3-astra"]
+        settings.save({"pools": {**migrated["pools"], "plus": {**migrated["pools"]["plus"], "models": remaining}}})
+        settings.reset_cache()
+        reloaded = settings.load()
+        self.assertNotIn("plus-gpt-6.3-astra", [m["alias"] for m in reloaded["pools"]["plus"]["models"]])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

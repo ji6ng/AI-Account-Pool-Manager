@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${VERSION:-v8.0.40}"
+VERSION="${VERSION:-v8.1.37}"
 VERSION="v${VERSION#v}"
 case "$(uname -s)" in
     Darwin) OS=darwin ;;
